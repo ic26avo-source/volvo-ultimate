@@ -163,6 +163,7 @@ static uint32_t measureGapUs() {
   uint32_t runStart = start;
   int last = -1;
 
+  // Interrupts off only on this core. CAN driver runs on core 0, so its ISR keeps reading the bus.
   portDISABLE_INTERRUPTS();
   while ((int32_t)(limit - cpuCycles()) > 0) {
     int level = (GPIO.in & mask) ? 1 : 0;
@@ -189,12 +190,42 @@ static uint32_t measureGapUs() {
   return (uint32_t)((uint64_t)maxHigh * 1000000ULL / hz);
 }
 
+static volatile bool canPauseGuard = false;
+static volatile bool canNeedInstall = true;
+static volatile bool canReady = false;
+static volatile uint32_t canOverrun = 0;
+
 static bool initCAN() {
   twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT(CAN_TX_PIN, CAN_RX_PIN, TWAI_MODE_NORMAL);
+  g.rx_queue_len = 64;
+  g.tx_queue_len = 8;
   twai_timing_config_t t = TWAI_TIMING_CONFIG_500KBITS();
   twai_filter_config_t f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
   if (twai_driver_install(&g, &t, &f) != ESP_OK) return false;
+  twai_reconfigure_alerts(TWAI_ALERT_BUS_OFF | TWAI_ALERT_BUS_RECOVERED | TWAI_ALERT_RX_FIFO_OVERRUN, NULL);
   return twai_start() == ESP_OK;
+}
+
+static void canGuardTask(void*) {
+  while (true) {
+    if (canPauseGuard) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+      continue;
+    }
+    if (canNeedInstall) {
+      twai_stop();
+      twai_driver_uninstall();
+      canReady = initCAN();
+      canNeedInstall = false;
+      vTaskDelay(pdMS_TO_TICKS(10));
+      continue;
+    }
+    uint32_t alerts = 0;
+    twai_read_alerts(&alerts, pdMS_TO_TICKS(50));
+    if (alerts & TWAI_ALERT_RX_FIFO_OVERRUN) canOverrun++;
+    if (alerts & TWAI_ALERT_BUS_OFF) twai_initiate_recovery();
+    if (alerts & TWAI_ALERT_BUS_RECOVERED) twai_start();
+  }
 }
 
 static void drainRx() {
@@ -217,7 +248,7 @@ static bool sendRaw(const uint8_t data[8], Attempt* out, bool timed) {
   uint32_t gap = timed ? measureGapUs() : 0;
   Attempt local = {};
   local.gap = gap;
-  uint32_t until = millis() + (timed ? 3 : 2);
+  uint32_t until = millis() + 5;
   while ((int32_t)(until - millis()) > 0) {
     twai_message_t r;
     if (twai_receive(&r, 0) != ESP_OK) continue;
@@ -600,7 +631,7 @@ Attempts <span id="attempts">0</span> |
 Time <span id="time">0</span>s |
 Gap <span id="gap">-</span> us |
 RTT <span id="rtt">-</span> us<br>
-TX <span id="tx">0</span> | RX <span id="rx">0</span> |
+TX <span id="tx">0</span> | RX <span id="rx">0</span> | OVF <span id="ovf">0</span> |
 Avg gap <span id="avg">-</span> us<br>
 <span id="net"></span><br>
 <span id="saved"></span>
@@ -661,6 +692,7 @@ function update(){
     document.getElementById('rtt').textContent=d.rtt;
     document.getElementById('tx').textContent=d.tx;
     document.getElementById('rx').textContent=d.rx;
+    document.getElementById('ovf').textContent=d.ovf;
     document.getElementById('avg').textContent=d.avg;
     document.getElementById('net').textContent=d.net;
     document.getElementById('saved').textContent=d.saved ? ('Saved '+d.saved) : '';
@@ -778,6 +810,7 @@ static void handleStatus() {
   s += "\"rtt\":" + String(lastRtt) + ",";
   s += "\"tx\":" + String(txCount) + ",";
   s += "\"rx\":" + String(rxCount) + ",";
+  s += "\"ovf\":" + String(canOverrun) + ",";
   s += "\"avg\":" + String(replyAvg) + ",";
   s += "\"algo\":" + String(algoMode) + ",";
   s += "\"bytes\":" + String(calcBytes) + ",";
@@ -939,6 +972,8 @@ static void handleListen() {
 
 static void handleSpeedScan() {
   holdBus();
+  canPauseGuard = true;
+  delay(60);
   String result = "Speed scan\n";
   const uint32_t speeds[] = {125000, 250000, 500000, 1000000};
   const char* names[] = {"125k", "250k", "500k", "1M"};
@@ -966,8 +1001,12 @@ static void handleSpeedScan() {
   }
   twai_stop();
   twai_driver_uninstall();
-  delay(30);
-  result += initCAN() ? "Restored 500k\n" : "500k restore failed\n";
+  canReady = false;
+  canNeedInstall = true;
+  canPauseGuard = false;
+  uint32_t wait = millis();
+  while (!canReady && millis() - wait < 1000) delay(10);
+  result += canReady ? "Restored 500k\n" : "500k restore failed\n";
   releaseBus();
   server.send(200, "text/plain", result);
 }
@@ -1076,9 +1115,13 @@ void setup() {
   prefs.end();
 
   loadCfg();
+  bool canOk = false;
   if (!allocLog(logSize)) setStatus("Log alloc failed");
 
-  bool canOk = initCAN();
+  xTaskCreatePinnedToCore(canGuardTask, "canguard", 4096, NULL, 5, NULL, 0);
+  uint32_t canWait = millis();
+  while (!canReady && millis() - canWait < 2000) delay(10);
+  canOk = canReady;
   if (!canOk) setStatus("CAN error");
 
   startRadio(canOk);
