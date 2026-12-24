@@ -11,6 +11,8 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <Preferences.h>
+#include <HTTPUpdate.h>
+#include <WiFiClientSecure.h>
 #include <driver/twai.h>
 #include <soc/gpio_struct.h>
 #include <esp_heap_caps.h>
@@ -19,6 +21,8 @@
 #define CAN_RX_PIN GPIO_NUM_18
 #define CEM_HS_ID  0x50
 #define CAN_CMD_ID 0xFFFFE
+#define FW_VERSION "1.2"
+static const char* FW_URL = "https://raw.githubusercontent.com/ic26avo-source/volvo-ultimate/main/firmware.bin";
 
 static const char* SETUP_SSID = "Volvo-Setup";
 static const char* SETUP_PASS = "setup1234";
@@ -645,7 +649,9 @@ Avg gap <span id="avg">-</span> us<br>
 <button onclick="show('/listen')">Listen</button>
 <button onclick="show('/speedscan')">Speed scan</button>
 <button onclick="show('/testframe')">Test request</button>
+<button onclick="show('/updatefw')">Update</button>
 </div>
+<p class="info" style="text-align:center">FW 1.2. Update needs home WiFi.</p>
 <div style="background:#222;padding:10px;border-radius:6px;margin-top:10px">
 <label>Algorithm
 <select id="algo" onchange="saveAlgo(this.value)">
@@ -1011,6 +1017,51 @@ static void handleSpeedScan() {
   server.send(200, "text/plain", result);
 }
 
+static volatile bool updating = false;
+
+static void updateTask(void*) {
+  vTaskDelay(pdMS_TO_TICKS(400));
+  canPauseGuard = true;
+  vTaskDelay(pdMS_TO_TICKS(100));
+  WiFiClientSecure client;
+  client.setInsecure();
+  client.setTimeout(20);
+  httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  httpUpdate.rebootOnUpdate(true);
+  httpUpdate.onProgress([](int cur, int total) {
+    char buf[64];
+    int pct = total > 0 ? (cur * 100) / total : 0;
+    snprintf(buf, sizeof(buf), "Update %d%%", pct);
+    setStatus(buf);
+  });
+  setStatus("Downloading");
+  t_httpUpdate_return ret = httpUpdate.update(client, FW_URL);
+  char buf[96];
+  snprintf(buf, sizeof(buf), "Update failed %d", httpUpdate.getLastError());
+  if (ret == HTTP_UPDATE_NO_UPDATES) snprintf(buf, sizeof(buf), "No update");
+  setStatus(buf);
+  canPauseGuard = false;
+  updating = false;
+  vTaskDelete(NULL);
+}
+
+static void handleUpdateFw() {
+  if (WiFi.status() != WL_CONNECTED) {
+    server.send(200, "text/plain", "Home WiFi is not connected");
+    return;
+  }
+  if (updating) {
+    server.send(200, "text/plain", "Update already running");
+    return;
+  }
+  searching = false;
+  pauseSearch = true;
+  updating = true;
+  setStatus("Update starting");
+  xTaskCreatePinnedToCore(updateTask, "update", 20480, NULL, 2, NULL, 0);
+  server.send(200, "text/plain", "Update started. Do not turn the power off.");
+}
+
 static void handleTestFrame() {
   holdBus();
   uint8_t logical[6] = {0, 0, 0, 0, 0, 0};
@@ -1137,6 +1188,7 @@ void setup() {
   server.on("/listen", handleListen);
   server.on("/speedscan", handleSpeedScan);
   server.on("/testframe", handleTestFrame);
+  server.on("/updatefw", handleUpdateFw);
   server.on("/setalgo", handleSetAlgo);
   server.on("/savesettings", handleSaveSettings);
   server.on("/resetwifi", handleResetWiFi);
