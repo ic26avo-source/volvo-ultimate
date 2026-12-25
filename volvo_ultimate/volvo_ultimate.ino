@@ -21,7 +21,7 @@
 #define CAN_RX_PIN GPIO_NUM_18
 #define CEM_HS_ID  0x50
 #define CAN_CMD_ID 0xFFFFE
-#define FW_VERSION "1.4"
+#define FW_VERSION "1.5"
 static const char* FW_URL = "https://raw.githubusercontent.com/ic26avo-source/volvo-ultimate/main/firmware.bin";
 
 static const char* SETUP_SSID = "Volvo-Setup";
@@ -656,7 +656,7 @@ a{color:#8ebfff}
 <header>
 <div class="mark">VU</div>
 <div><h1>VOLVO ULTIMATE</h1><p class="sub">S60 · CEM · HS-CAN 500</p></div>
-<div class="fw">FW 1.4</div>
+<div class="fw">FW 1.5</div>
 </header>
 <section class="panel">
 <div class="row"><span class="k">STATUS</span><b id="status" class="pill">Idle</b></div>
@@ -683,7 +683,7 @@ a{color:#8ebfff}
 <button onclick="show('/listen')">Listen</button>
 <button onclick="show('/speedscan')">Speed scan</button>
 <button onclick="show('/testframe')">Test request</button>
-<button onclick="show('/updatefw')">Update</button>
+<button onclick="show('/updatefw')">Обновить</button>
 </div>
 <section class="panel">
 <label>Algorithm
