@@ -21,7 +21,7 @@
 #define CAN_RX_PIN GPIO_NUM_18
 #define CEM_HS_ID  0x50
 #define CAN_CMD_ID 0xFFFFE
-#define FW_VERSION "1.6"
+#define FW_VERSION "1.7"
 static const char* FW_URL = "https://raw.githubusercontent.com/ic26avo-source/volvo-ultimate/main/firmware.bin";
 
 static const char* SETUP_SSID = "Volvo-Setup";
@@ -636,6 +636,7 @@ nav button.on{background:#12304f;border-color:#3d7eb8;color:#e7f3ff}
 .view{display:none}
 .view.on{display:block}
 .panel{background:#0c1728;border:1px solid #1c3d63;border-radius:14px;padding:14px}
+.panel+.panel{margin-top:12px}
 .row{display:flex;justify-content:space-between;align-items:center}
 .k{color:#7f93ad;font-size:12px;letter-spacing:.12em}
 .pill{border-radius:999px;padding:4px 10px;background:#12263d;color:#c5dff8;font-weight:600}
@@ -669,7 +670,7 @@ nav button{width:auto;white-space:nowrap;margin:0}
 <header>
 <div class="mark">VU</div>
 <div><h1>VOLVO ULTIMATE</h1><p class="sub">S60 · CEM · HS-CAN 500</p></div>
-<div class="fw">FW 1.6</div>
+<div class="fw">FW 1.7</div>
 </header>
 <div class="layout">
 <nav>
@@ -677,8 +678,6 @@ nav button{width:auto;white-space:nowrap;margin:0}
 <button onclick="openView('v-diag',this)">Диагностика</button>
 <button onclick="openView('v-log',this)">Журнал</button>
 <button onclick="openView('v-set',this)">Настройки</button>
-<button onclick="openView('v-fw',this)">Прошивка</button>
-<button onclick="openView('v-wifi',this)">Wi-Fi</button>
 </nav>
 <div class="main">
 <section id="v-work" class="view on">
@@ -739,19 +738,15 @@ nav button{width:auto;white-space:nowrap;margin:0}
 <button onclick="saveSettings()">Сохранить</button>
 <p class="info">Full ищет первые байты по времени ответа, затем проверяет остальные сочетания. Для S60 2007 перестановка 1. Три байта — около миллиона проверок.</p>
 </div>
-</section>
-<section id="v-fw" class="view">
-<div class="panel">
-<h2>Прошивка</h2>
-<p class="info">Плата сама скачает файл. Нужна домашняя сеть, не точка Volvo-Setup. Питание не выключать.</p>
-<button onclick="show('/updatefw')">Обновить прошивку</button>
-</div>
-</section>
-<section id="v-wifi" class="view">
 <div class="panel">
 <h2>Wi-Fi</h2>
 <p class="info" id="wifi-note"></p>
 <p><a href="/?setup=1">Открыть настройку сети</a></p>
+</div>
+<div class="panel">
+<h2>Прошивка</h2>
+<p class="info">Плата сама скачает файл. Нужна домашняя сеть, не точка Volvo-Setup. Питание не выключать.</p>
+<button onclick="show('/updatefw')">Обновить прошивку</button>
 </div>
 </section>
 <pre id="out"></pre>
