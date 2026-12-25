@@ -21,7 +21,7 @@
 #define CAN_RX_PIN GPIO_NUM_18
 #define CEM_HS_ID  0x50
 #define CAN_CMD_ID 0xFFFFE
-#define FW_VERSION "1.5"
+#define FW_VERSION "1.6"
 static const char* FW_URL = "https://raw.githubusercontent.com/ic26avo-source/volvo-ultimate/main/firmware.bin";
 
 static const char* SETUP_SSID = "Volvo-Setup";
@@ -619,15 +619,23 @@ static const char MAIN_HTML[] PROGMEM = R"rawliteral(
 <style>
 body{margin:0;min-height:100vh;font-family:system-ui,Segoe UI,sans-serif;color:#d7e6f7;
 background:radial-gradient(1200px 520px at 50% -12%,#14345e 0%,#070d18 58%)}
-.container{max-width:760px;margin:22px auto;padding:18px 18px 22px;border:1px solid #1d3e66;border-radius:18px;
+.container{max-width:980px;margin:22px auto;padding:18px;border:1px solid #1d3e66;border-radius:18px;
 background:rgba(9,18,32,.94);box-shadow:0 24px 60px rgba(0,0,0,.4)}
-header{display:flex;align-items:center;gap:14px;margin-bottom:14px}
+header{display:flex;align-items:center;gap:14px;margin-bottom:16px}
 .mark{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-weight:700;
 background:linear-gradient(160deg,#1a4e86,#0c223c);border:1px solid #3d7eb8;color:#d7ecff}
 h1{margin:0;font-size:20px;letter-spacing:.14em;font-weight:650;color:#e7f3ff}
+h2{margin:0 0 8px;font-size:16px;letter-spacing:.08em;color:#d7ecff;font-weight:600}
 .sub{margin:2px 0 0;color:#7f93ad;font-size:12px;letter-spacing:.08em}
 .fw{margin-left:auto;color:#8eb6dc;font-size:12px;border:1px solid #24507a;border-radius:999px;padding:4px 10px}
-.panel{background:#0c1728;border:1px solid #1c3d63;border-radius:14px;padding:14px;margin-top:12px}
+.layout{display:flex;gap:14px;align-items:flex-start}
+nav{width:190px;flex:0 0 190px;background:#0c1728;border:1px solid #1c3d63;border-radius:14px;padding:8px}
+nav button{display:block;width:100%;text-align:left;margin:0 0 6px;background:transparent;border-color:#1c3d63}
+nav button.on{background:#12304f;border-color:#3d7eb8;color:#e7f3ff}
+.main{flex:1;min-width:0}
+.view{display:none}
+.view.on{display:block}
+.panel{background:#0c1728;border:1px solid #1c3d63;border-radius:14px;padding:14px}
 .row{display:flex;justify-content:space-between;align-items:center}
 .k{color:#7f93ad;font-size:12px;letter-spacing:.12em}
 .pill{border-radius:999px;padding:4px 10px;background:#12263d;color:#c5dff8;font-weight:600}
@@ -641,14 +649,19 @@ margin:14px 0;color:#9fd4ff}
 .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 button{background:#102844;color:#d7ecff;border:1px solid #2f6fa8;padding:10px 14px;border-radius:10px;cursor:pointer}
 button.stop{background:#3a1520;border-color:#a33b4a;color:#ffb4be}
-label{display:inline-flex;align-items:center;gap:6px;margin:6px 12px 6px 0;color:#b7c9de;font-size:14px}
+label{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0;color:#b7c9de;font-size:14px}
 input,select{padding:7px 8px;border-radius:8px;border:1px solid #24486f;background:#091321;color:#e8f2ff}
 pre{white-space:pre-wrap;background:#070f1c;border:1px solid #1c3d63;padding:12px;border-radius:12px;
-min-height:48px;color:#c5d7ea;font-family:ui-monospace,Consolas,monospace}
+min-height:48px;margin-top:12px;color:#c5d7ea;font-family:ui-monospace,Consolas,monospace}
 a{color:#8ebfff}
 .ok{color:#3dd68c !important}
 .bad{color:#ff6b7a !important}
 .run{color:#7ec8ff !important}
+@media(max-width:720px){
+.layout{flex-direction:column}
+nav{width:auto;flex:none;display:flex;gap:6px;overflow:auto}
+nav button{width:auto;white-space:nowrap;margin:0}
+}
 </style>
 </head>
 <body>
@@ -656,9 +669,20 @@ a{color:#8ebfff}
 <header>
 <div class="mark">VU</div>
 <div><h1>VOLVO ULTIMATE</h1><p class="sub">S60 · CEM · HS-CAN 500</p></div>
-<div class="fw">FW 1.5</div>
+<div class="fw">FW 1.6</div>
 </header>
-<section class="panel">
+<div class="layout">
+<nav>
+<button class="on" onclick="openView('v-work',this)">Работа</button>
+<button onclick="openView('v-diag',this)">Диагностика</button>
+<button onclick="openView('v-log',this)">Журнал</button>
+<button onclick="openView('v-set',this)">Настройки</button>
+<button onclick="openView('v-fw',this)">Прошивка</button>
+<button onclick="openView('v-wifi',this)">Wi-Fi</button>
+</nav>
+<div class="main">
+<section id="v-work" class="view on">
+<div class="panel">
 <div class="row"><span class="k">STATUS</span><b id="status" class="pill">Idle</b></div>
 <div class="pin" id="pin">-- -- -- -- -- --</div>
 <div class="meters">
@@ -673,37 +697,74 @@ a{color:#8ebfff}
 </div>
 <div class="info" id="net"></div>
 <div class="info" id="saved"></div>
-</section>
 <div class="actions">
 <button onclick="go('/start')">Start</button>
 <button class="stop" onclick="go('/stop')">Stop</button>
-<button onclick="window.open('/export','_blank')">Export log</button>
+</div>
+</div>
+</section>
+<section id="v-diag" class="view">
+<div class="panel">
+<h2>Диагностика</h2>
+<div class="actions">
 <button onclick="show('/info')">Info</button>
 <button onclick="show('/codes')">CEM codes</button>
 <button onclick="show('/listen')">Listen</button>
 <button onclick="show('/speedscan')">Speed scan</button>
 <button onclick="show('/testframe')">Test request</button>
-<button onclick="show('/updatefw')">Обновить</button>
 </div>
-<section class="panel">
-<label>Algorithm
+</div>
+</section>
+<section id="v-log" class="view">
+<div class="panel">
+<h2>Журнал</h2>
+<p class="info">Файл попыток для разбора на компьютере.</p>
+<button onclick="window.open('/export','_blank')">Export log</button>
+</div>
+</section>
+<section id="v-set" class="view">
+<div class="panel">
+<h2>Настройки</h2>
+<label>Алгоритм
 <select id="algo" onchange="saveAlgo(this.value)">
 <option value="0">Simple</option>
 <option value="1">Full</option>
 </select>
 </label>
-<label>Bytes <input id="bytes" type="number" min="2" max="4" value="3" style="width:64px"></label>
-<label>Samples <input id="samples" type="number" min="1" max="50" value="8" style="width:64px"></label>
-<label>Scale % <input id="scale" type="number" min="1" max="100" value="20" style="width:70px"></label>
-<label>Shuffle <input id="shuffle" type="number" min="0" max="3" value="1" style="width:56px"></label>
-<label>Log <input id="logsize" type="number" min="100" max="10000" value="2000" style="width:84px"></label>
-<button onclick="saveSettings()">Save settings</button>
-<p class="info">Full finds the first bytes from response timing, then checks every remaining combination until the CEM confirms. Bytes 3 is about 1 000 000 checks. S60 2007 uses shuffle 1.</p>
+<label>Байты <input id="bytes" type="number" min="2" max="4" value="3" style="width:72px"></label>
+<label>Выборки <input id="samples" type="number" min="1" max="50" value="8" style="width:72px"></label>
+<label>Масштаб % <input id="scale" type="number" min="1" max="100" value="20" style="width:72px"></label>
+<label>Перестановка <input id="shuffle" type="number" min="0" max="3" value="1" style="width:72px"></label>
+<label>Журнал <input id="logsize" type="number" min="100" max="10000" value="2000" style="width:90px"></label>
+<button onclick="saveSettings()">Сохранить</button>
+<p class="info">Full ищет первые байты по времени ответа, затем проверяет остальные сочетания. Для S60 2007 перестановка 1. Три байта — около миллиона проверок.</p>
+</div>
+</section>
+<section id="v-fw" class="view">
+<div class="panel">
+<h2>Прошивка</h2>
+<p class="info">Плата сама скачает файл. Нужна домашняя сеть, не точка Volvo-Setup. Питание не выключать.</p>
+<button onclick="show('/updatefw')">Обновить прошивку</button>
+</div>
+</section>
+<section id="v-wifi" class="view">
+<div class="panel">
+<h2>Wi-Fi</h2>
+<p class="info" id="wifi-note"></p>
+<p><a href="/?setup=1">Открыть настройку сети</a></p>
+</div>
 </section>
 <pre id="out"></pre>
-<p><a href="/?setup=1">WiFi setup</a></p>
+</div>
+</div>
 </div>
 <script>
+function openView(id,btn){
+  document.querySelectorAll('.view').forEach(function(v){v.classList.remove('on');});
+  document.querySelectorAll('nav button').forEach(function(b){b.classList.remove('on');});
+  document.getElementById(id).classList.add('on');
+  if(btn) btn.classList.add('on');
+}
 function go(u){fetch(u);}
 function show(u){
   document.getElementById('out').textContent='...';
@@ -743,6 +804,8 @@ function update(){
     document.getElementById('avg').textContent=d.avg;
     document.getElementById('net').textContent=d.net;
     document.getElementById('saved').textContent=d.saved ? ('Saved '+d.saved) : '';
+    var note=document.getElementById('wifi-note');
+    if(note) note.textContent=d.net;
     var t=tone(d.status);
     paint('status','pill '+t);
     paint('pin','pin '+t);
