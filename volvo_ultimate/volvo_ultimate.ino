@@ -833,15 +833,15 @@ static void handleSaveWiFi() {
     delay(250);
     t++;
   }
-  String page = "<body style='background:#111;color:#eee;font-family:Arial'>";
+  String page = "<body style='margin:0;background:#070d18;color:#d7e6f7;font-family:system-ui,sans-serif;padding:28px'>";
   if (WiFi.status() == WL_CONNECTED) {
-    page += "<h2>Connected</h2><p>Home IP " + WiFi.localIP().toString() + "</p>";
+    page += "<h2 style='color:#3dd68c'>Connected</h2><p>Home IP " + WiFi.localIP().toString() + "</p>";
     page += "<p>This device AP is still " + WiFi.softAPIP().toString() + "</p>";
   } else {
-    page += "<h2>Home network failed</h2><p>Interface stays on the setup AP at " + WiFi.softAPIP().toString() + "</p>";
+    page += "<h2 style='color:#ff6b7a'>Home network failed</h2><p>Interface stays on the setup AP at " + WiFi.softAPIP().toString() + "</p>";
   }
   if (!remember) page += "<p>Network was not saved.</p>";
-  page += "<p><a style='color:#4CAF50' href='/?main=1'>Open interface</a></p></body>";
+  page += "<p><a style='color:#8ebfff' href='/?main=1'>Open interface</a></p></body>";
   server.send(200, "text/html", page);
 }
 
