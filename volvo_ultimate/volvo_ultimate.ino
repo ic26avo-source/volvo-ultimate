@@ -21,7 +21,7 @@
 #define CAN_RX_PIN GPIO_NUM_18
 #define CEM_HS_ID  0x50
 #define CAN_CMD_ID 0xFFFFE
-#define FW_VERSION "1.7"
+#define FW_VERSION "1.8"
 static const char* FW_URL = "https://raw.githubusercontent.com/ic26avo-source/volvo-ultimate/main/firmware.bin";
 
 static const char* SETUP_SSID = "Volvo-Setup";
@@ -72,6 +72,12 @@ String savedPin;
 
 char statusBuf[96] = "Idle";
 portMUX_TYPE statusMux = portMUX_INITIALIZER_UNLOCKED;
+static volatile bool updating = false;
+static int updStage = 0;
+static int updPct = 0;
+static uint32_t updStartMs = 0;
+static uint32_t updFrozenSec = 0;
+static char updDetail[80] = "Ожидание";
 
 struct LogEntry {
   uint8_t pin[6];
@@ -658,6 +664,10 @@ a{color:#8ebfff}
 .ok{color:#3dd68c !important}
 .bad{color:#ff6b7a !important}
 .run{color:#7ec8ff !important}
+.bar{height:10px;margin:10px 0;background:#091321;border:1px solid #173456;border-radius:99px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:#3d8bfd}
+.bar.ok i{background:#3dd68c}
+.bar.bad i{background:#ff6b7a}
 @media(max-width:720px){
 .layout{flex-direction:column}
 nav{width:auto;flex:none;display:flex;gap:6px;overflow:auto}
@@ -670,7 +680,7 @@ nav button{width:auto;white-space:nowrap;margin:0}
 <header>
 <div class="mark">VU</div>
 <div><h1>VOLVO ULTIMATE</h1><p class="sub">S60 · CEM · HS-CAN 500</p></div>
-<div class="fw">FW 1.7</div>
+<div class="fw">FW 1.8</div>
 </header>
 <div class="layout">
 <nav>
@@ -745,7 +755,10 @@ nav button{width:auto;white-space:nowrap;margin:0}
 </div>
 <div class="panel">
 <h2>Прошивка</h2>
-<p class="info">Плата сама скачает файл. Нужна домашняя сеть, не точка Volvo-Setup. Питание не выключать.</p>
+<p class="info">Нужна домашняя сеть, не точка Volvo-Setup. Питание не выключать.</p>
+<div class="row"><span class="k">ЭТАП</span><b id="upd-text">Ожидание</b></div>
+<div class="bar"><i id="upd-bar"></i></div>
+<div class="row"><span id="upd-pct">0%</span><span id="upd-sec">0 с</span></div>
 <button onclick="show('/updatefw')">Обновить прошивку</button>
 </div>
 </section>
@@ -801,6 +814,16 @@ function update(){
     document.getElementById('saved').textContent=d.saved ? ('Saved '+d.saved) : '';
     var note=document.getElementById('wifi-note');
     if(note) note.textContent=d.net;
+    var ut=document.getElementById('upd-text');
+    if(ut){
+      ut.textContent=d.updText||'Ожидание';
+      ut.className=d.updStage==4?'ok':(d.updStage==5?'bad':(d.updStage>0?'run':''));
+      document.getElementById('upd-pct').textContent=(d.updPct||0)+'%';
+      document.getElementById('upd-sec').textContent=(d.updSec||0)+' с';
+      var bar=document.getElementById('upd-bar');
+      bar.style.width=(d.updPct||0)+'%';
+      bar.parentNode.className='bar'+(d.updStage==4?' ok':(d.updStage==5?' bad':''));
+    }
     var t=tone(d.status);
     paint('status','pill '+t);
     paint('pin','pin '+t);
@@ -911,6 +934,19 @@ static void handleStatus() {
   String net = "AP " + WiFi.softAPIP().toString();
   if (WiFi.status() == WL_CONNECTED) net += "  STA " + WiFi.localIP().toString();
 
+  char detail[80];
+  int stage;
+  int pct;
+  uint32_t usec;
+  portENTER_CRITICAL(&statusMux);
+  stage = updStage;
+  pct = updPct;
+  strncpy(detail, updDetail, sizeof(detail) - 1);
+  detail[sizeof(detail) - 1] = 0;
+  if (updStartMs && stage >= 1 && stage <= 3) usec = (millis() - updStartMs) / 1000;
+  else usec = updFrozenSec;
+  portEXIT_CRITICAL(&statusMux);
+
   String s = "{";
   s += "\"status\":\"" + jsonEscape(String(st)) + "\",";
   s += "\"pin\":\"" + pinText() + "\",";
@@ -929,6 +965,10 @@ static void handleStatus() {
   s += "\"shuffle\":" + String(shuffleIdx) + ",";
   s += "\"logSize\":" + String(logSize) + ",";
   s += "\"saved\":\"" + jsonEscape(savedPin) + "\",";
+  s += "\"updStage\":" + String(stage) + ",";
+  s += "\"updPct\":" + String(pct) + ",";
+  s += "\"updSec\":" + String(usec) + ",";
+  s += "\"updText\":\"" + jsonEscape(String(detail)) + "\",";
   s += "\"net\":\"" + jsonEscape(net) + "\"";
   s += "}";
   server.send(200, "application/json", s);
@@ -1259,29 +1299,55 @@ static void handleSpeedScan() {
   server.send(200, "text/plain", result);
 }
 
-static volatile bool updating = false;
+static void setUpdate(int stage, int pct, const char* detail) {
+  portENTER_CRITICAL(&statusMux);
+  updStage = stage;
+  updPct = pct;
+  if (detail) {
+    strncpy(updDetail, detail, sizeof(updDetail) - 1);
+    updDetail[sizeof(updDetail) - 1] = 0;
+  }
+  if (stage >= 4) updFrozenSec = updStartMs ? (millis() - updStartMs) / 1000 : 0;
+  char line[96];
+  snprintf(line, sizeof(line), "%s %d%%", updDetail, pct);
+  strncpy(statusBuf, line, sizeof(statusBuf) - 1);
+  statusBuf[sizeof(statusBuf) - 1] = 0;
+  portEXIT_CRITICAL(&statusMux);
+}
 
 static void updateTask(void*) {
   vTaskDelay(pdMS_TO_TICKS(400));
   canPauseGuard = true;
   vTaskDelay(pdMS_TO_TICKS(100));
+  setUpdate(2, 0, "Подключение");
   WiFiClientSecure client;
   client.setInsecure();
   client.setTimeout(20);
   httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   httpUpdate.rebootOnUpdate(true);
+  httpUpdate.onStart([]() { setUpdate(2, 0, "Загрузка"); });
   httpUpdate.onProgress([](int cur, int total) {
-    char buf[64];
-    int pct = total > 0 ? (cur * 100) / total : 0;
-    snprintf(buf, sizeof(buf), "Update %d%%", pct);
-    setStatus(buf);
+    int pct = total > 0 ? (int)((cur * 100L) / total) : 0;
+    static int last = -1;
+    if (pct == last) return;
+    last = pct;
+    if (pct >= 100) setUpdate(3, 100, "Запись");
+    else setUpdate(2, pct, "Загрузка");
   });
-  setStatus("Downloading");
+  httpUpdate.onEnd([]() { setUpdate(4, 100, "Готово, перезагрузка"); });
   t_httpUpdate_return ret = httpUpdate.update(client, FW_URL);
-  char buf[96];
-  snprintf(buf, sizeof(buf), "Update failed %d", httpUpdate.getLastError());
-  if (ret == HTTP_UPDATE_NO_UPDATES) snprintf(buf, sizeof(buf), "No update");
-  setStatus(buf);
+  if (ret != HTTP_UPDATE_OK) {
+    const char* why = "Ошибка загрузки";
+    int err = httpUpdate.getLastError();
+    if (ret == HTTP_UPDATE_NO_UPDATES) why = "Новой прошивки нет";
+    else if (err == HTTP_UE_SERVER_FILE_NOT_FOUND) why = "Файл на сервере не найден";
+    else if (err == HTTP_UE_BIN_VERIFY_HEADER_FAILED) why = "Файл не является прошивкой";
+    else if (err == HTTP_UE_TOO_LESS_SPACE) why = "Не хватает места";
+    else if (err == HTTP_UE_SERVER_NOT_REPORT_SIZE) why = "Сервер не сообщил размер";
+    char buf[80];
+    snprintf(buf, sizeof(buf), "%s (%d)", why, err);
+    setUpdate(5, updPct, buf);
+  }
   canPauseGuard = false;
   updating = false;
   vTaskDelete(NULL);
@@ -1289,6 +1355,7 @@ static void updateTask(void*) {
 
 static void handleUpdateFw() {
   if (WiFi.status() != WL_CONNECTED) {
+    setUpdate(5, 0, "Нет домашней сети");
     server.send(200, "text/plain", "Home WiFi is not connected");
     return;
   }
@@ -1299,7 +1366,9 @@ static void handleUpdateFw() {
   searching = false;
   pauseSearch = true;
   updating = true;
-  setStatus("Update starting");
+  updStartMs = millis();
+  updFrozenSec = 0;
+  setUpdate(1, 0, "Подготовка");
   xTaskCreatePinnedToCore(updateTask, "update", 20480, NULL, 2, NULL, 0);
   server.send(200, "text/plain", "Update started. Do not turn the power off.");
 }
