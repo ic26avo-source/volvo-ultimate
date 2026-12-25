@@ -21,7 +21,7 @@
 #define CAN_RX_PIN GPIO_NUM_18
 #define CEM_HS_ID  0x50
 #define CAN_CMD_ID 0xFFFFE
-#define FW_VERSION "1.3"
+#define FW_VERSION "1.4"
 static const char* FW_URL = "https://raw.githubusercontent.com/ic26avo-source/volvo-ultimate/main/firmware.bin";
 
 static const char* SETUP_SSID = "Volvo-Setup";
@@ -557,20 +557,27 @@ static const char SETUP_HTML[] PROGMEM = R"rawliteral(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Volvo Ultimate</title>
 <style>
-body{font-family:Arial;background:#111;color:#eee;padding:20px}
-.box{max-width:440px;margin:auto;background:#1a1a1a;padding:20px;border-radius:10px}
-input{width:100%;padding:10px;margin:8px 0;border:none;border-radius:5px;box-sizing:border-box}
-input[type=checkbox]{width:auto}
-button{width:100%;padding:12px;background:#4CAF50;color:#fff;border:none;border-radius:5px;font-size:16px;margin-top:6px}
-.nets{background:#222;padding:8px;border-radius:5px;max-height:160px;overflow:auto;margin:8px 0}
-.net{padding:6px;cursor:pointer;border-bottom:1px solid #333}
-label{display:block;margin:8px 0}
-a{color:#4CAF50}
+body{margin:0;min-height:100vh;font-family:system-ui,Segoe UI,sans-serif;color:#d7e6f7;
+background:radial-gradient(1200px 500px at 50% -10%,#16345c 0%,#070d18 55%)}
+.box{max-width:440px;margin:28px auto;padding:22px;border:1px solid #1d3e66;border-radius:16px;
+background:rgba(10,20,36,.92);box-shadow:0 20px 50px rgba(0,0,0,.35)}
+h2{margin:0 0 6px;font-weight:600;letter-spacing:.08em;color:#9fd0ff}
+p.sub{margin:0 0 16px;color:#7f93ad;font-size:13px}
+input{width:100%;padding:12px 14px;margin:8px 0;border:1px solid #24486f;border-radius:10px;
+background:#0b1524;color:#e8f2ff;box-sizing:border-box}
+input[type=checkbox]{width:auto;margin-right:8px}
+label{display:block;margin:8px 0;color:#b7c9de}
+button{width:100%;padding:12px;margin-top:8px;border:1px solid #3d7eb8;border-radius:10px;
+background:#12304f;color:#d7ecff;font-size:15px;cursor:pointer}
+.nets{background:#0b1524;border:1px solid #1d3e66;padding:8px;border-radius:10px;max-height:160px;overflow:auto;margin:8px 0}
+.net{padding:8px;cursor:pointer;border-bottom:1px solid #17324f;color:#c5d8ee}
+a{color:#8ebfff}
 </style>
 </head>
 <body>
 <div class="box">
-<h2>WiFi</h2>
+<h2>WIFI LINK</h2>
+<p class="sub">Connect the board to the home network</p>
 <button type="button" onclick="scan()">Scan networks</button>
 <div class="nets" id="nets">Press Scan</div>
 <form action="/savewifi" method="POST">
@@ -610,38 +617,64 @@ static const char MAIN_HTML[] PROGMEM = R"rawliteral(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Volvo Ultimate</title>
 <style>
-body{font-family:Arial;background:#111;color:#eee;margin:0;padding:16px}
-.container{max-width:720px;margin:auto;background:#1a1a1a;padding:16px;border-radius:10px}
-h1{color:#4CAF50;text-align:center;margin:8px 0}
-.status{background:#222;padding:12px;border-radius:6px}
-button{background:#4CAF50;color:#fff;border:none;padding:10px 14px;border-radius:5px;margin:4px;cursor:pointer}
-button.stop{background:#c62828}
-.pin{font-size:26px;color:#4CAF50;text-align:center;letter-spacing:2px;font-weight:bold}
-.info{color:#aaa;font-size:14px}
-label{display:inline-block;margin:6px 10px 6px 0}
-input,select{padding:6px;border-radius:4px;border:none}
-pre{white-space:pre-wrap;background:#0e0e0e;padding:10px;border-radius:6px;min-height:48px}
-a{color:#4CAF50}
+body{margin:0;min-height:100vh;font-family:system-ui,Segoe UI,sans-serif;color:#d7e6f7;
+background:radial-gradient(1200px 520px at 50% -12%,#14345e 0%,#070d18 58%)}
+.container{max-width:760px;margin:22px auto;padding:18px 18px 22px;border:1px solid #1d3e66;border-radius:18px;
+background:rgba(9,18,32,.94);box-shadow:0 24px 60px rgba(0,0,0,.4)}
+header{display:flex;align-items:center;gap:14px;margin-bottom:14px}
+.mark{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-weight:700;
+background:linear-gradient(160deg,#1a4e86,#0c223c);border:1px solid #3d7eb8;color:#d7ecff}
+h1{margin:0;font-size:20px;letter-spacing:.14em;font-weight:650;color:#e7f3ff}
+.sub{margin:2px 0 0;color:#7f93ad;font-size:12px;letter-spacing:.08em}
+.fw{margin-left:auto;color:#8eb6dc;font-size:12px;border:1px solid #24507a;border-radius:999px;padding:4px 10px}
+.panel{background:#0c1728;border:1px solid #1c3d63;border-radius:14px;padding:14px;margin-top:12px}
+.row{display:flex;justify-content:space-between;align-items:center}
+.k{color:#7f93ad;font-size:12px;letter-spacing:.12em}
+.pill{border-radius:999px;padding:4px 10px;background:#12263d;color:#c5dff8;font-weight:600}
+.pin{font-family:ui-monospace,Consolas,monospace;font-size:28px;text-align:center;letter-spacing:3px;
+margin:14px 0;color:#9fd4ff}
+.meters{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.meters div{background:#091321;border:1px solid #173456;border-radius:10px;padding:8px 10px}
+.meters span{display:block;color:#7f93ad;font-size:11px;letter-spacing:.06em}
+.meters b{font-family:ui-monospace,Consolas,monospace;font-weight:600;color:#e7f2ff}
+.info{color:#8ea4bd;font-size:13px;margin-top:8px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+button{background:#102844;color:#d7ecff;border:1px solid #2f6fa8;padding:10px 14px;border-radius:10px;cursor:pointer}
+button.stop{background:#3a1520;border-color:#a33b4a;color:#ffb4be}
+label{display:inline-flex;align-items:center;gap:6px;margin:6px 12px 6px 0;color:#b7c9de;font-size:14px}
+input,select{padding:7px 8px;border-radius:8px;border:1px solid #24486f;background:#091321;color:#e8f2ff}
+pre{white-space:pre-wrap;background:#070f1c;border:1px solid #1c3d63;padding:12px;border-radius:12px;
+min-height:48px;color:#c5d7ea;font-family:ui-monospace,Consolas,monospace}
+a{color:#8ebfff}
+.ok{color:#3dd68c !important}
+.bad{color:#ff6b7a !important}
+.run{color:#7ec8ff !important}
 </style>
 </head>
 <body>
 <div class="container">
-<h1>Volvo Ultimate</h1>
-<div class="status">
-<div>Status: <b id="status">Idle</b></div>
+<header>
+<div class="mark">VU</div>
+<div><h1>VOLVO ULTIMATE</h1><p class="sub">S60 · CEM · HS-CAN 500</p></div>
+<div class="fw">FW 1.4</div>
+</header>
+<section class="panel">
+<div class="row"><span class="k">STATUS</span><b id="status" class="pill">Idle</b></div>
 <div class="pin" id="pin">-- -- -- -- -- --</div>
-<div class="info">
-Attempts <span id="attempts">0</span> |
-Time <span id="time">0</span>s |
-Gap <span id="gap">-</span> us |
-RTT <span id="rtt">-</span> us<br>
-TX <span id="tx">0</span> | RX <span id="rx">0</span> | OVF <span id="ovf">0</span> |
-Avg gap <span id="avg">-</span> us<br>
-<span id="net"></span><br>
-<span id="saved"></span>
+<div class="meters">
+<div><span>ATTEMPTS</span><b id="attempts">0</b></div>
+<div><span>TIME</span><b id="time">0</b></div>
+<div><span>GAP µs</span><b id="gap">-</b></div>
+<div><span>RTT µs</span><b id="rtt">-</b></div>
+<div><span>TX</span><b id="tx">0</b></div>
+<div><span>RX</span><b id="rx">0</b></div>
+<div><span>OVF</span><b id="ovf">0</b></div>
+<div><span>AVG GAP</span><b id="avg">-</b></div>
 </div>
-</div>
-<div style="text-align:center;margin-top:10px">
+<div class="info" id="net"></div>
+<div class="info" id="saved"></div>
+</section>
+<div class="actions">
 <button onclick="go('/start')">Start</button>
 <button class="stop" onclick="go('/stop')">Stop</button>
 <button onclick="window.open('/export','_blank')">Export log</button>
@@ -652,22 +685,21 @@ Avg gap <span id="avg">-</span> us<br>
 <button onclick="show('/testframe')">Test request</button>
 <button onclick="show('/updatefw')">Update</button>
 </div>
-<p class="info" style="text-align:center">FW 1.3. Update needs home WiFi.</p>
-<div style="background:#222;padding:10px;border-radius:6px;margin-top:10px">
+<section class="panel">
 <label>Algorithm
 <select id="algo" onchange="saveAlgo(this.value)">
 <option value="0">Simple</option>
 <option value="1">Full</option>
 </select>
 </label>
-<label>Bytes <input id="bytes" type="number" min="2" max="4" value="3" style="width:60px"></label>
-<label>Simple samples <input id="samples" type="number" min="1" max="50" value="8" style="width:60px"></label>
-<label>Full scale % <input id="scale" type="number" min="1" max="100" value="20" style="width:70px"></label>
-<label>Shuffle <input id="shuffle" type="number" min="0" max="3" value="1" style="width:50px"></label>
-<label>Log <input id="logsize" type="number" min="100" max="10000" value="2000" style="width:80px"></label>
+<label>Bytes <input id="bytes" type="number" min="2" max="4" value="3" style="width:64px"></label>
+<label>Samples <input id="samples" type="number" min="1" max="50" value="8" style="width:64px"></label>
+<label>Scale % <input id="scale" type="number" min="1" max="100" value="20" style="width:70px"></label>
+<label>Shuffle <input id="shuffle" type="number" min="0" max="3" value="1" style="width:56px"></label>
+<label>Log <input id="logsize" type="number" min="100" max="10000" value="2000" style="width:84px"></label>
 <button onclick="saveSettings()">Save settings</button>
-<p class="info">Full finds the first bytes from response timing, then checks every remaining combination until the CEM confirms. Bytes 3 is about 1 000 000 checks. Bytes 2 is about 100 000 000 and can take days. S60 2007 uses shuffle 1.</p>
-</div>
+<p class="info">Full finds the first bytes from response timing, then checks every remaining combination until the CEM confirms. Bytes 3 is about 1 000 000 checks. S60 2007 uses shuffle 1.</p>
+</section>
 <pre id="out"></pre>
 <p><a href="/?setup=1">WiFi setup</a></p>
 </div>
@@ -689,6 +721,14 @@ function saveSettings(){
   });
   fetch('/savesettings?'+q).then(r=>r.text()).then(t=>{document.getElementById('out').textContent=t;});
 }
+function tone(s){
+  s=(s||'').toLowerCase();
+  if(s.indexOf('not verified')>=0||s.indexOf('error')>=0||s.indexOf('fail')>=0) return 'bad';
+  if(s.indexOf('verified')>=0) return 'ok';
+  if(s.indexOf('search')>=0||s.indexOf('check')>=0||s.indexOf('profile')>=0||s.indexOf('update')>=0||s.indexOf('download')>=0) return 'run';
+  return '';
+}
+function paint(id,cls){var e=document.getElementById(id);e.className=cls;}
 function update(){
   fetch('/status').then(r=>r.json()).then(d=>{
     document.getElementById('status').textContent=d.status;
@@ -703,6 +743,11 @@ function update(){
     document.getElementById('avg').textContent=d.avg;
     document.getElementById('net').textContent=d.net;
     document.getElementById('saved').textContent=d.saved ? ('Saved '+d.saved) : '';
+    var t=tone(d.status);
+    paint('status','pill '+t);
+    paint('pin','pin '+t);
+    paint('rx',d.rx>0?'ok':(d.tx>0?'bad':''));
+    paint('ovf',d.ovf>0?'bad':'ok');
     if(document.activeElement.tagName!=='INPUT' && document.activeElement.tagName!=='SELECT'){
       document.getElementById('algo').value=d.algo;
       document.getElementById('bytes').value=d.bytes;
