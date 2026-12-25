@@ -14,3 +14,11 @@ struct Cand {
   uint8_t value;
   uint32_t score;
 };
+
+struct D2Acc {
+  bool on;
+  bool done;
+  uint8_t seq;
+  int len;
+  uint8_t buf[80];
+};

@@ -1068,14 +1068,6 @@ static void handleInfo() {
   server.send(200, "text/plain", result);
 }
 
-struct D2Acc {
-  bool on;
-  bool done;
-  uint8_t seq;
-  int len;
-  uint8_t buf[80];
-};
-
 static void feedD2(D2Acc& a, const uint8_t* d) {
   uint8_t kind = d[0] & 0xC0;
   if (kind == 0xC0) {
