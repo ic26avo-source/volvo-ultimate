@@ -21,7 +21,7 @@
 #define CAN_RX_PIN GPIO_NUM_18
 #define CEM_HS_ID  0x50
 #define CAN_CMD_ID 0xFFFFE
-#define FW_VERSION "1.2"
+#define FW_VERSION "1.3"
 static const char* FW_URL = "https://raw.githubusercontent.com/ic26avo-source/volvo-ultimate/main/firmware.bin";
 
 static const char* SETUP_SSID = "Volvo-Setup";
@@ -646,12 +646,13 @@ Avg gap <span id="avg">-</span> us<br>
 <button class="stop" onclick="go('/stop')">Stop</button>
 <button onclick="window.open('/export','_blank')">Export log</button>
 <button onclick="show('/info')">Info</button>
+<button onclick="show('/codes')">CEM codes</button>
 <button onclick="show('/listen')">Listen</button>
 <button onclick="show('/speedscan')">Speed scan</button>
 <button onclick="show('/testframe')">Test request</button>
 <button onclick="show('/updatefw')">Update</button>
 </div>
-<p class="info" style="text-align:center">FW 1.2. Update needs home WiFi.</p>
+<p class="info" style="text-align:center">FW 1.3. Update needs home WiFi.</p>
 <div style="background:#222;padding:10px;border-radius:6px;margin-top:10px">
 <label>Algorithm
 <select id="algo" onchange="saveAlgo(this.value)">
@@ -959,6 +960,152 @@ static void handleInfo() {
   server.send(200, "text/plain", result);
 }
 
+struct D2Acc {
+  bool on;
+  bool done;
+  uint8_t seq;
+  int len;
+  uint8_t buf[80];
+};
+
+static void feedD2(D2Acc& a, const uint8_t* d) {
+  uint8_t kind = d[0] & 0xC0;
+  if (kind == 0xC0) {
+    int n = d[0] & 7;
+    if (n < 2 || d[1] != CEM_HS_ID) return;
+    int pay = n - 1;
+    if (pay > 6) pay = 6;
+    memcpy(a.buf, d + 2, pay);
+    a.len = pay;
+    a.done = true;
+    a.on = false;
+    return;
+  }
+  if (kind == 0x80) {
+    if (d[1] != CEM_HS_ID) return;
+    memcpy(a.buf, d + 2, 6);
+    a.len = 6;
+    a.seq = 1;
+    a.on = true;
+    a.done = false;
+    return;
+  }
+  if (!a.on || a.len > 70) return;
+  if (kind == 0x00) {
+    if ((d[0] & 7) != a.seq) { a.on = false; return; }
+    a.seq = (a.seq + 1) & 7;
+    memcpy(a.buf + a.len, d + 1, 7);
+    a.len += 7;
+    return;
+  }
+  if (kind == 0x40) {
+    int n = d[0] & 7;
+    if (n > 7) n = 7;
+    memcpy(a.buf + a.len, d + 1, n);
+    a.len += n;
+    a.done = true;
+    a.on = false;
+  }
+}
+
+static const char* cemText(uint16_t code) {
+  switch (code) {
+    case 0x1A06: case 0x1A07: return "питание 15";
+    case 0x1A08: case 0x1A09: case 0x1A40: return "питание 50";
+    case 0x1A51: return "нет связи SRS";
+    case 0x1A52: return "нет связи с дверью водителя";
+    case 0x1A53: return "нет связи с дверью пассажира";
+    case 0x1A54: return "нет связи с сиденьем";
+    case 0x1A55: return "нет связи с климатом";
+    case 0x1A56: return "нет связи с панелью";
+    case 0x1A57: return "нет связи с RTI";
+    case 0x1A58: return "нет связи с телефоном";
+    case 0x1A59: return "нет связи с аудио";
+    case 0x1A5A: return "нет связи с REM";
+    case 0x1A5B: return "нет связи с кнопками руля";
+    case 0x1A5C: return "нет связи с UEM";
+    case 0x1A5D: return "нет связи с дросселем";
+    case 0x1A5E: return "нет связи с датчиком угла руля";
+    case 0x1A5F: return "нет связи с ABS";
+    case 0x1A61: return "нет связи с коробкой";
+    case 0x1A62: return "нет связи с двигателем";
+    case 0x1A63: return "нет связи с AEM";
+    case 0x1A64: return "нет связи с Haldex";
+    case 0x1A65: return "нет связи с SUM";
+    case 0x1A66: return "нет связи с ICM";
+    case 0xDF03: case 0xDF06: return "низкая шина на плюс";
+    case 0xDF04: return "низкая CAN-L на массу";
+    case 0xDF05: return "низкая CAN-H на массу";
+    case 0xDF13: case 0xDF16: return "высокая шина на плюс";
+    case 0xDF14: return "высокая CAN-L на массу";
+    case 0xDF15: return "высокая CAN-H на массу";
+    default:
+      if ((code >> 8) == 0x1D) return "внутренняя ошибка CEM";
+      if ((code >> 8) == 0x1A && (code & 0xFF) >= 0x51) return "нет связи с блоком";
+      return "нет текста в списке";
+  }
+}
+
+static void handleCodes() {
+  holdBus();
+  String result = "CEM codes\n";
+  uint8_t req[8] = {0xCB, CEM_HS_ID, 0xAE, 0x11, 0, 0, 0, 0};
+  drainRx();
+  twai_message_t m = {};
+  m.identifier = CAN_CMD_ID;
+  m.extd = 1;
+  m.data_length_code = 8;
+  memcpy(m.data, req, 8);
+  if (twai_transmit(&m, pdMS_TO_TICKS(20)) != ESP_OK) {
+    result += "TX failed\n";
+    releaseBus();
+    server.send(200, "text/plain", result);
+    return;
+  }
+  txCount++;
+  D2Acc acc = {};
+  uint32_t until = millis() + 600;
+  int seen = 0;
+  while ((int32_t)(until - millis()) > 0 && !acc.done && seen < 20) {
+    twai_message_t r;
+    if (twai_receive(&r, pdMS_TO_TICKS(40)) != ESP_OK) continue;
+    rxCount++;
+    if (!r.extd) continue;
+    seen++;
+    result += hexFrame(r) + "\n";
+    feedD2(acc, r.data);
+  }
+  if (!acc.done && acc.len == 0) result += "No reply from CEM\n";
+  else if (acc.len >= 3 && acc.buf[0] == 0x7F) {
+    result += "Refused 7F AE ";
+    if (acc.buf[2] < 16) result += "0";
+    result += String(acc.buf[2], HEX);
+    result += "\n";
+  } else if (acc.len < 2 || acc.buf[0] != 0xEE) {
+    result += "Reply is not a code list\n";
+  } else {
+    int i = (acc.buf[1] == 0x11) ? 2 : 1;
+    int n = 0;
+    while (i + 1 < acc.len) {
+      uint16_t code = ((uint16_t)acc.buf[i] << 8) | acc.buf[i + 1];
+      if (code == 0) break;
+      char num[8];
+      snprintf(num, sizeof(num), "%04X", code);
+      result += "CEM-";
+      result += num;
+      result += " ";
+      result += cemText(code);
+      result += "\n";
+      n++;
+      i += 2;
+    }
+    if (n == 0) result += "No stored codes\n";
+    else if (n >= 10) result += "List is full, older codes were dropped\n";
+  }
+  releaseBus();
+  server.send(200, "text/plain", result);
+}
+
 static void handleListen() {
   holdBus();
   String result = "Listen 5s\n";
@@ -1185,6 +1332,7 @@ void setup() {
   server.on("/stop", handleStop);
   server.on("/export", handleExport);
   server.on("/info", handleInfo);
+  server.on("/codes", handleCodes);
   server.on("/listen", handleListen);
   server.on("/speedscan", handleSpeedScan);
   server.on("/testframe", handleTestFrame);
