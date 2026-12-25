@@ -21,7 +21,7 @@
 #define CAN_RX_PIN GPIO_NUM_18
 #define CEM_HS_ID  0x50
 #define CAN_CMD_ID 0xFFFFE
-#define FW_VERSION "1.9"
+#define FW_VERSION "2.0"
 static const char* FW_URL = "https://raw.githubusercontent.com/ic26avo-source/volvo-ultimate/main/firmware.bin";
 
 static const char* SETUP_SSID = "Volvo-Setup";
@@ -681,7 +681,7 @@ nav button{width:auto;white-space:nowrap;margin:0}
 <header>
 <div class="mark">VU</div>
 <div><h1>VOLVO ULTIMATE</h1><p class="sub">S60 · CEM · HS-CAN 500</p></div>
-<div class="fw">FW 1.9</div>
+<div class="fw">FW 2.0</div>
 </header>
 <div class="layout">
 <nav>
@@ -716,12 +716,14 @@ nav button{width:auto;white-space:nowrap;margin:0}
 <section id="v-diag" class="view">
 <div class="panel">
 <h2>Диагностика</h2>
+<p class="info">Зажигание во втором положении. Мотор можно не запускать.</p>
 <div class="actions">
-<button onclick="show('/info')">Info</button>
-<button onclick="show('/codes')">CEM codes</button>
-<button onclick="show('/listen')">Listen</button>
-<button onclick="show('/speedscan')">Speed scan</button>
-<button onclick="show('/testframe')">Test request</button>
+<button onclick="show('/check')">Проверка CEM</button>
+<button onclick="show('/codes')">Ошибки CEM</button>
+<button onclick="show('/info')">Номер детали</button>
+<button onclick="show('/listen')">Кто на шине</button>
+<button onclick="show('/speedscan')">Скорость шины</button>
+<button onclick="show('/testframe')">Пробный запрос</button>
 </div>
 </div>
 </section>
@@ -1182,25 +1184,16 @@ static const char* cemText(uint16_t code) {
   }
 }
 
-static void handleCodes() {
-  holdBus();
-  String result = "CEM codes\n";
-  uint8_t req[8] = {0xCB, CEM_HS_ID, 0xAE, 0x11, 0, 0, 0, 0};
+static bool askCem(const uint8_t req[8], D2Acc& acc, String& raw, int waitMs) {
   drainRx();
   twai_message_t m = {};
   m.identifier = CAN_CMD_ID;
   m.extd = 1;
   m.data_length_code = 8;
   memcpy(m.data, req, 8);
-  if (twai_transmit(&m, pdMS_TO_TICKS(20)) != ESP_OK) {
-    result += "TX failed\n";
-    releaseBus();
-    server.send(200, "text/plain", result);
-    return;
-  }
+  if (twai_transmit(&m, pdMS_TO_TICKS(20)) != ESP_OK) return false;
   txCount++;
-  D2Acc acc = {};
-  uint32_t until = millis() + 600;
+  uint32_t until = millis() + waitMs;
   int seen = 0;
   while ((int32_t)(until - millis()) > 0 && !acc.done && seen < 20) {
     twai_message_t r;
@@ -1208,53 +1201,115 @@ static void handleCodes() {
     rxCount++;
     if (!r.extd) continue;
     seen++;
-    result += hexFrame(r) + "\n";
+    raw += hexFrame(r) + "\n";
     feedD2(acc, r.data);
   }
-  if (!acc.done && acc.len == 0) result += "No reply from CEM\n";
-  else if (acc.len >= 3 && acc.buf[0] == 0x7F) {
-    result += "Refused 7F AE ";
-    if (acc.buf[2] < 16) result += "0";
-    result += String(acc.buf[2], HEX);
-    result += "\n";
-  } else if (acc.len < 2 || acc.buf[0] != 0xEE) {
-    result += "Reply is not a code list\n";
-  } else {
-    int i = (acc.buf[1] == 0x11) ? 2 : 1;
-    int n = 0;
-    while (i + 1 < acc.len) {
-      uint16_t code = ((uint16_t)acc.buf[i] << 8) | acc.buf[i + 1];
-      if (code == 0) break;
-      char num[8];
-      snprintf(num, sizeof(num), "%04X", code);
-      result += "CEM-";
-      result += num;
-      result += " ";
-      result += cemText(code);
-      result += "\n";
-      n++;
-      i += 2;
-    }
-    if (n == 0) result += "No stored codes\n";
-    else if (n >= 10) result += "List is full, older codes were dropped\n";
+  return acc.len > 0;
+}
+
+static void appendCodes(const D2Acc& acc, String& result) {
+  if (acc.len == 0) {
+    result += "Ошибки: CEM молчит\n";
+    return;
   }
+  if (acc.len >= 3 && acc.buf[0] == 0x7F) {
+    result += "Ошибки: отказ 7F\n";
+    return;
+  }
+  if (acc.len < 2 || acc.buf[0] != 0xEE) {
+    result += "Ошибки: ответ не список\n";
+    return;
+  }
+  int i = (acc.buf[1] == 0x11) ? 2 : 1;
+  int n = 0;
+  while (i + 1 < acc.len) {
+    uint16_t code = ((uint16_t)acc.buf[i] << 8) | acc.buf[i + 1];
+    if (code == 0) break;
+    char num[8];
+    snprintf(num, sizeof(num), "%04X", code);
+    result += "CEM-";
+    result += num;
+    result += " ";
+    result += cemText(code);
+    result += "\n";
+    n++;
+    i += 2;
+  }
+  if (n == 0) result += "Сохранённых ошибок нет\n";
+  else if (n >= 10) result += "Список полный, старые могли вытесниться\n";
+}
+
+static void handleCodes() {
+  holdBus();
+  String result = "Ошибки CEM\n";
+  uint8_t req[8] = {0xCB, CEM_HS_ID, 0xAE, 0x11, 0, 0, 0, 0};
+  D2Acc acc = {};
+  String raw;
+  if (!askCem(req, acc, raw, 600) && raw.length() == 0) result += "Передача не прошла или CEM молчит\n";
+  else appendCodes(acc, result);
+  if (raw.length()) result += raw;
+  releaseBus();
+  server.send(200, "text/plain", result);
+}
+
+static void handleCheck() {
+  holdBus();
+  String result = "Проверка CEM\n";
+  uint8_t idreq[8] = {0xCB, CEM_HS_ID, 0xB9, 0xF0, 0, 0, 0, 0};
+  D2Acc idn = {};
+  String raw;
+  bool idOk = askCem(idreq, idn, raw, 450);
+  result += idOk ? "Номер детали: CEM ответил\n" : "Номер детали: нет ответа\n";
+  if (raw.length()) result += raw;
+  uint8_t dtc[8] = {0xCB, CEM_HS_ID, 0xAE, 0x11, 0, 0, 0, 0};
+  D2Acc acc = {};
+  raw = "";
+  askCem(dtc, acc, raw, 600);
+  appendCodes(acc, result);
+  if (!idOk && acc.len == 0) {
+    result += "CEM не отвечает. Проверь зажигание и 60 Ом между контактами 6 и 14.\n";
+  }
+  result += "TX " + String(txCount) + " RX " + String(rxCount) + "\n";
   releaseBus();
   server.send(200, "text/plain", result);
 }
 
 static void handleListen() {
   holdBus();
-  String result = "Listen 5s\n";
+  String result = "Шина 3 с\n";
+  struct Hit { uint32_t id; uint16_t n; bool ext; };
+  Hit hits[12] = {};
+  int nh = 0;
   uint32_t t0 = millis();
   int count = 0;
-  while (millis() - t0 < 5000 && count < 30) {
+  while (millis() - t0 < 3000) {
     twai_message_t r;
-    if (twai_receive(&r, pdMS_TO_TICKS(100)) != ESP_OK) continue;
+    if (twai_receive(&r, pdMS_TO_TICKS(40)) != ESP_OK) continue;
     count++;
     rxCount++;
-    result += hexFrame(r) + "\n";
+    int slot = -1;
+    for (int i = 0; i < nh; i++) {
+      if (hits[i].id == r.identifier && hits[i].ext == r.extd) { slot = i; break; }
+    }
+    if (slot < 0 && nh < 12) {
+      hits[nh].id = r.identifier;
+      hits[nh].ext = r.extd;
+      hits[nh].n = 0;
+      slot = nh++;
+    }
+    if (slot >= 0 && hits[slot].n < 65535) hits[slot].n++;
   }
-  result += "Total: " + String(count) + "\n";
+  if (count == 0) result += "Тишина. Зажигание во втором положении, контакты 6 и 14.\n";
+  else {
+    result += "Кадров: " + String(count) + "\n";
+    for (int i = 0; i < nh; i++) {
+      char line[32];
+      snprintf(line, sizeof(line), "%s %lX  x%u\n", hits[i].ext ? "X" : "S",
+               (unsigned long)hits[i].id, hits[i].n);
+      result += line;
+    }
+    if (count > nh) result += "Показаны первые разные номера.\n";
+  }
   releaseBus();
   server.send(200, "text/plain", result);
 }
@@ -1548,6 +1603,7 @@ void setup() {
   server.on("/export", handleExport);
   server.on("/info", handleInfo);
   server.on("/codes", handleCodes);
+  server.on("/check", handleCheck);
   server.on("/listen", handleListen);
   server.on("/speedscan", handleSpeedScan);
   server.on("/testframe", handleTestFrame);
