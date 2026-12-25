@@ -21,7 +21,7 @@
 #define CAN_RX_PIN GPIO_NUM_18
 #define CEM_HS_ID  0x50
 #define CAN_CMD_ID 0xFFFFE
-#define FW_VERSION "1.8"
+#define FW_VERSION "1.9"
 static const char* FW_URL = "https://raw.githubusercontent.com/ic26avo-source/volvo-ultimate/main/firmware.bin";
 
 static const char* SETUP_SSID = "Volvo-Setup";
@@ -73,6 +73,7 @@ String savedPin;
 char statusBuf[96] = "Idle";
 portMUX_TYPE statusMux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool updating = false;
+static volatile uint32_t updGen = 0;
 static int updStage = 0;
 static int updPct = 0;
 static uint32_t updStartMs = 0;
@@ -680,7 +681,7 @@ nav button{width:auto;white-space:nowrap;margin:0}
 <header>
 <div class="mark">VU</div>
 <div><h1>VOLVO ULTIMATE</h1><p class="sub">S60 · CEM · HS-CAN 500</p></div>
-<div class="fw">FW 1.8</div>
+<div class="fw">FW 1.9</div>
 </header>
 <div class="layout">
 <nav>
@@ -1315,10 +1316,44 @@ static void setUpdate(int stage, int pct, const char* detail) {
   portEXIT_CRITICAL(&statusMux);
 }
 
-static void updateTask(void*) {
-  vTaskDelay(pdMS_TO_TICKS(400));
+static bool sameUpdate(uint32_t gen) { return gen == updGen; }
+
+static int probeFirmware() {
+  WiFiClientSecure c;
+  c.setInsecure();
+  c.setTimeout(12);
+  if (!c.connect("raw.githubusercontent.com", 443, 12000)) return -1;
+  c.print("GET /ic26avo-source/volvo-ultimate/main/firmware.bin HTTP/1.0\r\n"
+          "Host: raw.githubusercontent.com\r\nConnection: close\r\n\r\n");
+  uint32_t t0 = millis();
+  while (!c.available() && (int32_t)(12000 - (millis() - t0)) > 0) delay(25);
+  if (!c.available()) {
+    c.stop();
+    return -2;
+  }
+  String line = c.readStringUntil('\n');
+  c.stop();
+  int sp = line.indexOf(' ');
+  return sp >= 0 ? line.substring(sp + 1).toInt() : -3;
+}
+
+static void updateTask(void* arg) {
+  uint32_t gen = (uint32_t)(uintptr_t)arg;
+  vTaskDelay(pdMS_TO_TICKS(300));
+  if (!sameUpdate(gen)) vTaskDelete(NULL);
   canPauseGuard = true;
-  vTaskDelay(pdMS_TO_TICKS(100));
+  setUpdate(2, 0, "Проверка файла");
+  int code = probeFirmware();
+  if (!sameUpdate(gen)) {
+    canPauseGuard = false;
+    vTaskDelete(NULL);
+  }
+  if (code != 200) {
+    setUpdate(5, 0, (code == -1 || code == -2) ? "Сервер не ответил" : "Файл на сервере не найден");
+    canPauseGuard = false;
+    if (sameUpdate(gen)) updating = false;
+    vTaskDelete(NULL);
+  }
   setUpdate(2, 0, "Подключение");
   WiFiClientSecure client;
   client.setInsecure();
@@ -1336,11 +1371,15 @@ static void updateTask(void*) {
   });
   httpUpdate.onEnd([]() { setUpdate(4, 100, "Готово, перезагрузка"); });
   t_httpUpdate_return ret = httpUpdate.update(client, FW_URL);
+  if (!sameUpdate(gen)) {
+    canPauseGuard = false;
+    vTaskDelete(NULL);
+  }
   if (ret != HTTP_UPDATE_OK) {
     const char* why = "Ошибка загрузки";
     int err = httpUpdate.getLastError();
     if (ret == HTTP_UPDATE_NO_UPDATES) why = "Новой прошивки нет";
-    else if (err == HTTP_UE_SERVER_FILE_NOT_FOUND) why = "Файл на сервере не найден";
+    else if (err == HTTP_UE_SERVER_FILE_NOT_FOUND || code == 404) why = "Файл на сервере не найден";
     else if (err == HTTP_UE_BIN_VERIFY_HEADER_FAILED) why = "Файл не является прошивкой";
     else if (err == HTTP_UE_TOO_LESS_SPACE) why = "Не хватает места";
     else if (err == HTTP_UE_SERVER_NOT_REPORT_SIZE) why = "Сервер не сообщил размер";
@@ -1349,18 +1388,29 @@ static void updateTask(void*) {
     setUpdate(5, updPct, buf);
   }
   canPauseGuard = false;
-  updating = false;
+  if (sameUpdate(gen)) updating = false;
   vTaskDelete(NULL);
 }
 
 static void handleUpdateFw() {
   if (WiFi.status() != WL_CONNECTED) {
     setUpdate(5, 0, "Нет домашней сети");
-    server.send(200, "text/plain", "Home WiFi is not connected");
+    server.send(200, "text/plain", "Нет домашней сети");
     return;
   }
+  uint32_t sec = updStartMs ? (millis() - updStartMs) / 1000 : 0;
   if (updating) {
-    server.send(200, "text/plain", "Update already running");
+    if (sec >= 50 && updPct == 0) {
+      updGen++;
+      updating = false;
+      canPauseGuard = false;
+      setUpdate(5, 0, "Прервано, можно повторить");
+      server.send(200, "text/plain", "Прервано, можно повторить");
+      return;
+    }
+    char msg[120];
+    snprintf(msg, sizeof(msg), "%s, %d%%, %lu с", updDetail, updPct, (unsigned long)sec);
+    server.send(200, "text/plain", msg);
     return;
   }
   searching = false;
@@ -1368,9 +1418,10 @@ static void handleUpdateFw() {
   updating = true;
   updStartMs = millis();
   updFrozenSec = 0;
+  uint32_t gen = ++updGen;
   setUpdate(1, 0, "Подготовка");
-  xTaskCreatePinnedToCore(updateTask, "update", 20480, NULL, 2, NULL, 0);
-  server.send(200, "text/plain", "Update started. Do not turn the power off.");
+  xTaskCreatePinnedToCore(updateTask, "update", 49152, (void*)(uintptr_t)gen, 2, NULL, 0);
+  server.send(200, "text/plain", "Старт. Этап, проценты и время выше.");
 }
 
 static void handleTestFrame() {
@@ -1511,6 +1562,14 @@ void setup() {
 
 void loop() {
   server.handleClient();
+  if (updating && updStartMs && updPct == 0 && updStage < 4) {
+    if ((millis() - updStartMs) / 1000 >= 50) {
+      updGen++;
+      updating = false;
+      canPauseGuard = false;
+      setUpdate(5, 0, "Сервер не ответил");
+    }
+  }
   if (pinSavePending) {
     pinSavePending = false;
     char txt[20];
